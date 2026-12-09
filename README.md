@@ -112,13 +112,22 @@ Windows 桌面小工具，纯 Python + tkinter 实现，**运行时不依赖任�
 
 ## 安装与运行
 
-### 方式一：直接运行 exe（推荐）
+### 方式一：打包成 exe 后双击运行（推荐）
 
-1. 到 [Releases](../../releases) 下载 `WordDeck.exe`；
-2. 放到任意目录，双击运行；
-3. 首次启动会在 `%APPDATA%\WordDeck\` 生成配置与词库（解压内置词库约 1 秒）。
+仓库不跟踪编译产物（见 `.gitignore`），在本地执行一次打包即可得到一个 `WordDeck.exe`：
 
-程序为 GUI 子系统，启动和运行全程**不会出现控制台窗口**。
+```bash
+pip install -r requirements-dev.txt
+pyinstaller --noconfirm --clean --onefile --windowed ^
+  --name WordDeck --icon app.ico ^
+  --add-data "oed_seed.json;." ^
+  --add-data "dictionary.db.gz;." ^
+  worddeck.py
+```
+
+产物在 `dist/WordDeck.exe`，双击运行即可。程序为 GUI 子系统，启动和运行全程**不会出现控制台窗口**；首次启动会在 `%APPDATA%\WordDeck\` 生成配置与词库（解压内置词库约 1 秒）。
+
+> 如果仓库后续发布了 Release，也可以直接到 [Releases](../../releases) 下载现成 exe，跳过打包。
 
 ### 方式二：源码运行
 
@@ -134,20 +143,6 @@ pyw -3 worddeck.py
 # 或在终端里看日志
 py -3 worddeck.py
 ```
-
-### 自行打包成 exe
-
-```bash
-pip install -r requirements-dev.txt
-
-pyinstaller --noconfirm --clean --onefile --windowed ^
-  --name WordDeck --icon app.ico ^
-  --add-data "oed_seed.json;." ^
-  --add-data "dictionary.db.gz;." ^
-  worddeck.py
-```
-
-产物在 `dist/WordDeck.exe`。`--windowed` 保证不带控制台；`--add-data` 把种子词典与完整词库一起打进去。
 
 ## 使用方法
 
