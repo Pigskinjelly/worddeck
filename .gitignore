@@ -1,0 +1,34 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# ---- 打包产物 ----
+build/
+dist/
+*.spec
+WordDeck.exe
+
+# ---- 运行时数据（生成在 %APPDATA%\WordDeck，不在仓库内）----
+worddeck.json
+words.json
+dictionary.db
+dictionary.db-wal
+dictionary.db-shm
+update.log
+
+# ---- 本地整理过程中的中间产物 ----
+_work/
+异常清单/
+.词库导入与异常报告.ref/
+词库导入与异常报告.xlsx
+预览-*.png
+
+# ---- 编辑器 / 系统 ----
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+.workbuddy/
