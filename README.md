@@ -7,7 +7,7 @@ Windows 桌面小工具，纯 Python + tkinter 实现，**运行时不依赖任�
 ![Python](https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?logo=windows)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-3ddc97)
-![Version](https://img.shields.io/badge/version-1.6.0-5aa2ff)
+![Version](https://img.shields.io/badge/version-1.6.1-5aa2ff)
 
 ---
 
@@ -95,7 +95,7 @@ Windows 桌面小工具，纯 Python + tkinter 实现，**运行时不依赖任�
 | **学科分类** | 13 个门类、43 个子类（经济与管理、医药卫生、计算机与信息、理学、工程技术、法学、人文社科、艺术体育、农林、军事、专名、通用、待确认） |
 | **复习模式** | 中译英 / 英译中 / 补全单词三种题型；仅当日 / 全部已记下 / 随机 N 个三种范围；题目随机、轮次不限 |
 | **词典查询** | 401,381 条词库，支持前缀搜索与学科、难度筛选，可加入学习库或导入自定义词表（txt / csv / json） |
-| **学习记录** | 按日期存档，历史窗口查看最近 30 天完成情况、连续达标天数、累计记录 |
+| **学习记录** | 按日期存档，历史窗口查看最近 30 天；点任意日期可展开当天记下的单词与释义 |
 | **主题与外观** | 深黑 / 雪白两套主题；窗口透明度 35%–100%；窗口置顶开关；简易模式隐藏次要控件 |
 | **窗口交互** | 无边框卡片、拖动标题栏移动、拖边缘缩放、尺寸/位置/字号自动记忆 |
 | **数据持久化** | 原子写入 JSON，损坏自动备份重建；单实例运行，避免双写 |
@@ -114,7 +114,7 @@ Windows 桌面小工具，纯 Python + tkinter 实现，**运行时不依赖任�
 
 ### 方式一：下载现成 exe（推荐）
 
-到 [v1.6.0 Release](https://github.com/Pigskinjelly/worddeck/releases/tag/v1.6.0) 下载 `WordDeck.exe`（约 44 MB），双击即可运行。
+到 [Releases](https://github.com/Pigskinjelly/worddeck/releases/latest) 下载 `WordDeck.exe`（约 44 MB），双击即可运行。
 
 程序为 GUI 子系统，启动和运行全程**不会出现控制台窗口**；首次启动会在 `%APPDATA%\WordDeck\` 生成配置与词库（解压内置 32 MB 词库约 1 秒）。适用于 Windows 10 / 11 x64，无需安装 Python 或任何依赖。
 
@@ -162,6 +162,8 @@ pyinstaller --noconfirm --clean --onefile --windowed ^
 | `Ctrl` + 滚轮 | 调整窗口透明度（35%–100%） |
 | `Esc` | 关闭设置面板或当前弹层 |
 
+> 记过的单词不会再回到日常流程：当天记下后立即从候选池移除，换到第二天、换个分类也不会重复出现；想重练这些词，走复习模式。
+
 ### 筛选要背的词
 
 顶部一行从左到右：`简单` `困难` `终极` `门类` `子类`。
@@ -178,7 +180,7 @@ pyinstaller --noconfirm --clean --onefile --windowed ^
 ### 其他入口
 
 - **📖 词典**：搜索 40 万词库，查看音标、释义、考纲标签，一键加入学习库；
-- **▤ 历史**：最近 30 天完成情况、连续达标天数、累计记录；
+- **▤ 历史**：最近 30 天完成情况、连续达标天数、累计记录；点某一天的日期可展开当天记下的单词与释义；
 - **简 / 全**：切换简易模式，隐藏分类、换一个、页脚等次要元素；
 - **📌**：窗口置顶开关；**☀ / ☾**：深黑 / 雪白主题切换；
 - 进度条右侧「🎉 已完成 · 去复习」：随时进入复习。
