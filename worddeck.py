@@ -7,6 +7,7 @@
   · 可设置每日单词目标，记录当天已记数量，显示「已记录 / 目标」进度
   · 每日记录持久化到 %APPDATA%\\WordDeck\\worddeck.json，重启后仍可查看历史
   · 完成每日目标后可进入复习：中译英 / 英译中 / 补全单词，题目随机、可反复练
+  · 答错会指出具体位置；错词自动重练，连续答对 3 次才算通过
   · 复习范围支持仅当日、全部已记下、随机抽取指定数量，覆盖此前所有记下的词
   · 支持独立的「自定义词库」：Excel 导入、拼写校验、联网补全，进度与复习
     与默认词库完全隔离（存 %APPDATA%\\WordDeck\\custom.json）
@@ -17,6 +18,7 @@
 import json
 import os
 import queue
+import random
 import socket
 import threading
 import time
@@ -1962,7 +1964,7 @@ class GoalOverlay(tk.Frame):
 class ReviewWindow(tk.Toplevel):
     """复习窗口：选范围与题型 → 逐题作答 → 本轮结果。"""
 
-    WIDTH, HEIGHT = 470, 430
+    WIDTH, HEIGHT = 470, 470
 
     def __init__(self, app):
         super().__init__(app)
@@ -1970,7 +1972,7 @@ class ReviewWindow(tk.Toplevel):
         self.withdraw()
         self.title("复习 · 自定义 · WordDeck" if app.custom_mode() else "复习 · WordDeck")
         self.configure(bg=C_BG)
-        self.minsize(420, 380)
+        self.minsize(420, 420)
         self.attributes("-alpha", 1.0)
 
         # 复习只读当前词库的 days：自定义模式不会碰到默认词库的进度
@@ -1982,6 +1984,14 @@ class ReviewWindow(tk.Toplevel):
         self.correct = 0
         self.answered = False
         self.answered_count = 0
+        self.phase = "setup"
+        self.first_total = 0
+        self.first_correct = 0
+        self.mistakes = {}          # word(lower) -> {word, entry, question, streak, wrong, passed}
+        self.retry_queue = []
+        self.retry_current = None
+        self.retry_answered = 0
+        self.retry_correct = 0
         self._limit_value = 20
         self._scope_btns = {}
         self._kind_btns = {}
@@ -2034,6 +2044,7 @@ class ReviewWindow(tk.Toplevel):
     # -------------------------------------------------- 选择页
 
     def show_setup(self):
+        self.phase = "setup"
         self._clear_body()
         self.lbl_title.config(text="复习 · 自定义" if self.app.custom_mode() else "复习")
         today_n = len(rv.collect_words(self.store, rv.SCOPE_TODAY, self.app.today_key()))
@@ -2183,12 +2194,24 @@ class ReviewWindow(tk.Toplevel):
         self.index = 0
         self.correct = 0
         self.answered_count = 0
+        self.first_total = len(self.questions)
+        self.first_correct = 0
+        self.mistakes = {}
+        self.retry_queue = []
+        self.retry_current = None
+        self.retry_answered = 0
+        self.retry_correct = 0
+        self.phase = "main"
         self.show_session()
 
     def show_session(self):
         self._clear_body()
-        self.lbl_title.config(text="答题中")
-        self.lbl_sub.config(text=f"共 {len(self.questions)} 题")
+        if self.phase == "retry":
+            self.lbl_title.config(text="错词重练")
+            self.lbl_sub.config(text=f"{len(self.mistakes)} 个错词 · 每个连对 3 次")
+        else:
+            self.lbl_title.config(text="答题中")
+            self.lbl_sub.config(text=f"共 {len(self.questions)} 题")
         b = self.body
 
         top = tk.Frame(b, bg=C_BG)
@@ -2219,8 +2242,8 @@ class ReviewWindow(tk.Toplevel):
         self.ent.pack(fill="x", padx=10, ipady=5, pady=2)
         self.ent.bind("<Return>", lambda e: self.on_submit())
 
-        self.lbl_feedback = tk.Label(b, text="", bg=C_BG, fg=C_MUTED, font=(FN_CN, 9),
-                                     anchor="w", justify="left", wraplength=410)
+        self.lbl_feedback = tk.Label(b, text="", bg=C_BG, fg=C_MUTED, font=(FN_CN, 8),
+                                     anchor="w", justify="left", wraplength=420)
         self.lbl_feedback.pack(fill="x", pady=(8, 0))
 
         row = tk.Frame(b, bg=C_BG)
@@ -2236,18 +2259,40 @@ class ReviewWindow(tk.Toplevel):
 
         self._render_question()
 
+    def _current_question(self):
+        if self.phase == "retry" and self.retry_current is not None:
+            return self.retry_current["question"]
+        if 0 <= self.index < len(self.questions):
+            return self.questions[self.index]
+        return None
+
+    def _passed_count(self):
+        return sum(1 for m in self.mistakes.values() if m.get("passed"))
+
     def _render_question(self):
-        q = self.questions[self.index]
+        q = self._current_question()
+        if q is None:
+            return
         self.answered = False
-        self.lbl_q.config(text=f"第 {self.index + 1} / {len(self.questions)} 题")
-        self.lbl_score.config(text=f"正确 {self.correct}")
-        self.lbl_kind.config(text=rv.KIND_LABEL.get(q.kind, ""))
+        if self.phase == "retry":
+            st = self.retry_current
+            streak = int(st.get("streak", 0))
+            self.lbl_q.config(text=f"错词重练 · 连续 {streak}/3")
+            self.lbl_score.config(text=f"已通过 {self._passed_count()} / {len(self.mistakes)}")
+            self.lbl_kind.config(text=f"{rv.KIND_LABEL.get(q.kind, '')} · 连对 3 次通过")
+        else:
+            self.lbl_q.config(text=f"第 {self.index + 1} / {len(self.questions)} 题")
+            self.lbl_score.config(text=f"正确 {self.first_correct}")
+            self.lbl_kind.config(text=rv.KIND_LABEL.get(q.kind, ""))
         if q.kind == rv.KIND_EN2CN:
             self.lbl_prompt.config(text=q.prompt, font=(FN_EN, 22, "bold"))
+            self.ent.config(font=(FN_CN, 13))
         elif q.kind == rv.KIND_BLANK:
             self.lbl_prompt.config(text=q.prompt, font=("Consolas", 26, "bold"))
+            self.ent.config(font=("Consolas", 14))
         else:
             self.lbl_prompt.config(text=q.prompt, font=(FN_CN, 14, "bold"))
+            self.ent.config(font=("Consolas", 14))
         self.lbl_hint.config(text=q.hint)
         self.lbl_feedback.config(text="")
         self.ent.config(state="normal")
@@ -2256,12 +2301,12 @@ class ReviewWindow(tk.Toplevel):
         self.btn_submit.set_text("提交")
 
     def on_submit(self):
-        if not self.questions:
+        q = self._current_question()
+        if q is None:
             return
         if self.answered:
             self.next_question()
             return
-        q = self.questions[self.index]
         text = self.ent.get().strip()
         if not text:
             self.lbl_feedback.config(text="先写答案再提交，或点「结束本轮」", fg=C_MUTED)
@@ -2269,20 +2314,152 @@ class ReviewWindow(tk.Toplevel):
         ok = rv.check(q, text)
         self.answered = True
         self.answered_count += 1
+        if self.phase == "retry":
+            self._submit_retry(q, text, ok)
+            return
+
         if ok:
             self.correct += 1
+            self.first_correct += 1
             self.lbl_feedback.config(text="✓ 答对了", fg=C_SUCCESS)
         else:
-            self.lbl_feedback.config(text=f"✗ 正确答案：{q.display_answer}", fg=C_ACCENT)
-        self.lbl_score.config(text=f"正确 {self.correct}")
+            self._add_mistake(q)
+            reason = rv.explain(q, text)
+            self.lbl_feedback.config(
+                text=f"✗ {reason}\n正确答案：{q.display_answer}", fg=C_WARN)
+        self.lbl_score.config(text=f"正确 {self.first_correct}")
         self.ent.config(state="disabled")
-        self.btn_submit.set_text("下一题" if self.index + 1 < len(self.questions) else "看结果")
+        if self.index + 1 < len(self.questions):
+            self.btn_submit.set_text("下一题")
+        elif self.mistakes:
+            self.btn_submit.set_text(f"错词重练（{len(self.mistakes)}）")
+        else:
+            self.btn_submit.set_text("看结果")
+
+    def _submit_retry(self, q, text, ok):
+        st = self.retry_current
+        if ok:
+            self.correct += 1
+            self.retry_correct += 1
+            st["streak"] = int(st.get("streak", 0)) + 1
+            if st["streak"] >= 3:
+                st["passed"] = True
+                self.lbl_feedback.config(
+                    text=f"✓ 连续 3 次正确，通过！\n{q.display_answer}", fg=C_SUCCESS)
+            else:
+                left = 3 - st["streak"]
+                self.lbl_feedback.config(
+                    text=f"✓ 正确 · 连续 {st['streak']}/3\n"
+                         f"再连续答对 {left} 次即可通过", fg=C_SUCCESS)
+        else:
+            st["streak"] = 0
+            st["wrong"] = int(st.get("wrong", 0)) + 1
+            reason = rv.explain(q, text)
+            self.lbl_feedback.config(
+                text=f"✗ {reason}\n正确答案：{q.display_answer}\n"
+                     "连续正确已清零，重新连续答对 3 次才算通过", fg=C_WARN)
+        self.lbl_q.config(text=f"错词重练 · 连续 {st['streak']}/3")
+        self.lbl_score.config(text=f"已通过 {self._passed_count()} / {len(self.mistakes)}")
+        self.ent.config(state="disabled")
+        self.btn_submit.set_text("继续")
 
     def next_question(self):
+        if self.phase == "retry":
+            self._advance_retry()
+            return
         self.index += 1
         if self.index >= len(self.questions):
+            self._finish_main()
+            return
+        self._render_question()
+
+    def _finish_main(self):
+        if self.mistakes:
+            self.show_retry_intro()
+        else:
+            self.show_result()
+
+    def _add_mistake(self, q):
+        key = str(q.word).lower()
+        item = self.mistakes.get(key)
+        if item is not None:
+            item["streak"] = 0
+            item["wrong"] = int(item.get("wrong", 0)) + 1
+            return
+        entry = self.app.lookup(q.word)
+        if not entry:
+            return
+        self.mistakes[key] = {
+            "word": q.word,
+            "entry": entry,
+            "question": rv.make_question(entry, q.kind),
+            "streak": 0,
+            "wrong": 1,
+            "passed": False,
+        }
+
+    # -------------------------------------------------- 错词重练
+
+    def show_retry_intro(self):
+        self.phase = "intro"
+        self._clear_body()
+        self.lbl_title.config(text="首轮完成")
+        self.lbl_sub.config(text=f"首轮 {self.first_correct} / {len(self.questions)} 正确")
+        pending = [m for m in self.mistakes.values() if not m.get("passed")]
+        b = self.body
+        tk.Label(b, text=f"{len(pending)} 个错词需要重练", bg=C_BG, fg=C_TEXT,
+                 font=(FN_CN, 15, "bold")).pack(anchor="w", pady=(2, 2))
+        tk.Label(b, text="规则：每个错词连续答对 3 次才算通过；"
+                         "中途答错一次，连续计数清零，重新累计 3 次。",
+                 bg=C_BG, fg=C_MUTED, font=(FN_CN, 9), anchor="w", justify="left",
+                 wraplength=420).pack(fill="x", pady=(2, 8))
+
+        box = tk.Frame(b, bg=C_BG_ALT)
+        box.pack(fill="x")
+        shown = pending[:12]
+        for item in shown:
+            line = tk.Frame(box, bg=C_BG_ALT)
+            line.pack(fill="x", padx=10, pady=2)
+            tk.Label(line, text=item["word"], bg=C_BG_ALT, fg=C_WARN,
+                     font=("Consolas", 10, "bold"), anchor="w").pack(side="left")
+            tk.Label(line, text=f"首轮答错 {item['wrong']} 次", bg=C_BG_ALT,
+                     fg=C_FAINT, font=(FN_CN, 8)).pack(side="right")
+        if len(pending) > len(shown):
+            tk.Label(box, text=f"…共 {len(pending)} 个", bg=C_BG_ALT, fg=C_FAINT,
+                     font=(FN_CN, 8)).pack(anchor="w", padx=10, pady=(4, 6))
+
+        tk.Frame(b, bg=C_BG).pack(fill="both", expand=True)
+        row = tk.Frame(b, bg=C_BG)
+        row.pack(fill="x", side="bottom", pady=(10, 0))
+        RoundButton(row, f"开始错词重练（{len(pending)} 个）", self.start_retry,
+                    height=30, fill=C_ACCENT, fill_hover=C_ACCENT_HOVER,
+                    fg=C_ON_ACCENT, font=(FN_CN, 9, "bold"), bg=C_BG,
+                    radius=8).pack(side="left", fill="x", expand=True)
+        RoundButton(row, "结束本轮", self.show_result, width=74, height=30,
+                    fill=C_BG_ALT, fill_hover=C_HOVER, fg=C_TEXT, font=(FN_CN, 8),
+                    bg=C_BG, radius=8).pack(side="left", padx=(6, 0))
+
+    def start_retry(self):
+        pending = [m for m in self.mistakes.values() if not m.get("passed")]
+        if not pending:
             self.show_result()
             return
+        for item in pending:
+            item["streak"] = 0          # 重练从 0 开始累计
+        random.shuffle(pending)
+        self.phase = "retry"
+        self.retry_queue = pending
+        self.retry_current = self.retry_queue.pop(0)
+        self.show_session()
+
+    def _advance_retry(self):
+        st = self.retry_current
+        if st is not None and not st.get("passed"):
+            self.retry_queue.append(st)
+        if not self.retry_queue:
+            self.show_result()
+            return
+        self.retry_current = self.retry_queue.pop(0)
         self._render_question()
 
     # -------------------------------------------------- 结果页
@@ -2291,8 +2468,11 @@ class ReviewWindow(tk.Toplevel):
         total = len(self.questions)
         if not total:
             return
-        done = min(total, self.answered_count)
+        done = self.answered_count
         rate = round(self.correct * 100 / done) if done else 0
+        pending = [m for m in self.mistakes.values() if not m.get("passed")]
+        passed = len(self.mistakes) - len(pending)
+
         stats = self.store.setdefault("review", {})
         stats["sessions"] = int(stats.get("sessions", 0) or 0) + 1
         stats["questions"] = int(stats.get("questions", 0) or 0) + done
@@ -2303,9 +2483,10 @@ class ReviewWindow(tk.Toplevel):
         except Exception:
             pass
 
+        self.phase = "result"
         self._clear_body()
         self.lbl_title.config(text="本轮结果")
-        self.lbl_sub.config(text=f"{done} / {total} 题")
+        self.lbl_sub.config(text=f"共作答 {done} 题")
 
         b = self.body
         tk.Frame(b, bg=C_BG, height=0).pack(fill="both", expand=True)
@@ -2313,9 +2494,23 @@ class ReviewWindow(tk.Toplevel):
                  font=(FN_CN, 30, "bold")).pack()
         tk.Label(b, text=f"答对 {self.correct} 题 · 答错 {done - self.correct} 题",
                  bg=C_BG, fg=C_TEXT, font=(FN_CN, 10)).pack(pady=(2, 0))
-        if done < total:
-            tk.Label(b, text=f"提前结束，本轮共 {total} 题", bg=C_BG, fg=C_MUTED,
-                     font=(FN_CN, 8)).pack(pady=(2, 0))
+        tk.Label(b, text=f"首轮 {self.first_correct} / {total} 正确",
+                 bg=C_BG, fg=C_MUTED, font=(FN_CN, 8)).pack(pady=(3, 0))
+
+        if self.mistakes:
+            if pending:
+                text = (f"{passed} / {len(self.mistakes)} 个错词已连续答对 3 次，"
+                        f"还有 {len(pending)} 个未通过")
+                color = C_WARN
+            else:
+                text = f"{len(self.mistakes)} 个错词全部连续答对 3 次，通过"
+                color = C_SUCCESS
+            tk.Label(b, text=text, bg=C_BG, fg=color, font=(FN_CN, 9),
+                     wraplength=420, justify="left").pack(pady=(8, 0))
+
+        if self.index < total:
+            tk.Label(b, text=f"提前结束：首轮完成 {min(self.index + 1, total)} / {total} 题",
+                     bg=C_BG, fg=C_MUTED, font=(FN_CN, 8)).pack(pady=(3, 0))
         tk.Frame(b, bg=C_BG, height=0).pack(fill="both", expand=True)
 
         row = tk.Frame(b, bg=C_BG)
@@ -2331,7 +2526,7 @@ class ReviewWindow(tk.Toplevel):
                     fill=C_BG_ALT, fill_hover=C_HOVER, fg=C_TEXT, font=(FN_CN, 8),
                     bg=C_BG, radius=8).pack(side="left", padx=(6, 0))
 
-        tk.Label(b, text="再来一轮会重新洗牌，题目和顺序都不一样",
+        tk.Label(b, text="再来一轮会重新洗牌，错词连对计数也会重置",
                  bg=C_BG, fg=C_FAINT, font=(FN_CN, 7)).pack(side="bottom", pady=(0, 6))
 
 

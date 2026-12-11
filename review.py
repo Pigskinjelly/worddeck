@@ -9,6 +9,7 @@
 本模块只做纯逻辑（取词、出题、判分），不依赖 tkinter。
 """
 
+import difflib
 import random
 import re
 
@@ -108,6 +109,101 @@ def check(question, text):
         got = normalize(text)
         return got == normalize(question.answer) or got == normalize(question.word)
     return normalize(text) == normalize(question.word)
+
+
+# ---------------------------------------------------------------- 错误说明
+
+def _first_diff(expected, got):
+    """返回若干处差异说明（最多 3 条），位置从 1 开始。"""
+    notes = []
+    n = min(len(expected), len(got))
+    for i in range(n):
+        if expected[i].lower() != got[i].lower():
+            notes.append(f"第 {i + 1} 个字母应为「{expected[i]}」，你写的是「{got[i]}」")
+            if len(notes) >= 3:
+                break
+    if len(got) < len(expected) and len(notes) < 3:
+        notes.append(f"少了第 {len(got) + 1} 个字母「{expected[len(got)]}」"
+                     f"（应填 {len(expected)} 个字母，你写了 {len(got)} 个）")
+    elif len(got) > len(expected) and len(notes) < 3:
+        notes.append(f"多写了「{got[len(expected):]}」"
+                     f"（应填 {len(expected)} 个字母，你写了 {len(got)} 个）")
+    return notes
+
+
+def _explain_en(word, text):
+    got = normalize(text)
+    expect = normalize(word)
+    if not got:
+        return "还没有填写答案"
+    if not re.fullmatch(r"[a-z'\-]+", got):
+        return "只能填英文字母，不要带数字或中文"
+    if expect and got == expect:
+        return ""
+    clean = re.sub(r"[\s'\-]", "", text.strip())
+    notes = _first_diff(word, clean)
+    head = f"字母数不对：{word} 是 {len(word)} 个字母，你写了 {len(got)} 个"
+    if len(got) == len(expect) and notes:
+        head = "拼写有 " + str(len(notes)) + " 处不同"
+    detail = "；".join(notes) if notes else "和正确答案不一致"
+    return f"{head}。{detail}"
+
+
+def _explain_cn(cn, text):
+    user = re.sub(r"[\s，,。.；;、！!？?]", "", text or "")
+    if not user:
+        return "还没有填写答案"
+    if re.fullmatch(r"[A-Za-z'\- ]+", user):
+        return "这里要填中文意思，不是英文单词"
+    tokens = cn_tokens(cn) or [clean_cn(cn)]
+    tokens = [t for t in tokens if t]
+    if not tokens:
+        return "这个词条没有可对照的中文义项"
+    for token in tokens:
+        if user == token:
+            return ""                 # 理论上 check 已判对，这里防御一下
+    best, ratio = "", 0.0
+    for token in tokens:
+        r = difflib.SequenceMatcher(None, user, token).ratio()
+        if r > ratio:
+            best, ratio = token, r
+    if ratio >= 0.5:
+        return (f"没有命中任何义项。最接近「{best}」，但写法不同"
+                f"（相似度 {round(ratio * 100)}%）；参考：{' / '.join(tokens[:4])}")
+    return f"没有命中任何义项；参考：{' / '.join(tokens[:4])}"
+
+
+def _explain_blank(question, text):
+    word = question.word
+    expected = normalize(question.answer)
+    got = normalize(text)
+    start = question.prompt.find("_")
+    start = start if start >= 0 else 0
+    if not got:
+        return "还没有填写答案"
+    if got == normalize(word):
+        notes = _first_diff(word, re.sub(r"[\s'\-]", "", text.strip()))
+        return "填了整词但拼写不对。" + ("；".join(notes) if notes else "")
+    if len(got) != len(expected):
+        return (f"应补 {len(expected)} 个字母「{question.answer}」，你写了 {len(got)} 个"
+                f"；从第 {start + 1} 个字母开始")
+    notes = []
+    for i, ch in enumerate(expected):
+        if i < len(got) and got[i] != ch:
+            notes.append(f"第 {start + i + 1} 个字母应为「{ch}」，你写的是「{got[i]}」")
+        if len(notes) >= 3:
+            break
+    detail = "；".join(notes) if notes else "和缺失片段不一致"
+    return f"缺失片段是「{question.answer}」。{detail}"
+
+
+def explain(question, text):
+    """解释错在哪里：字母位置 / 义项不匹配 / 缺失片段。"""
+    if question.kind == KIND_EN2CN:
+        return _explain_cn(question.answer, text)
+    if question.kind == KIND_BLANK:
+        return _explain_blank(question, text)
+    return _explain_en(question.word, text)
 
 
 # ---------------------------------------------------------------- 取词
