@@ -79,12 +79,20 @@ Windows 桌面小工具，纯 Python + tkinter 实现，**运行时不依赖任�
 左：记满当天目标后弹出「开始复习 / 继续挑战」。右：复习选择页，可选范围（仅当日 / 全部已记下 / 随机抽取）与题型。
 
 <p align="center">
-  <img src="docs/images/review-quiz.png" width="330" alt="补全单词题型">
+  <img src="docs/images/review-quiz.png" width="330" alt="答错时指出具体字母位置">
+  &nbsp;&nbsp;
+  <img src="docs/images/review-retry.png" width="330" alt="错词重练连续 1/3">
+</p>
+
+左：补全单词答错时指出缺失片段与具体字母位置。右：错词重练，顶部实时显示「连续 1/3」。
+
+<p align="center">
+  <img src="docs/images/review-retry-intro.png" width="330" alt="首轮结束后的错词重练">
   &nbsp;&nbsp;
   <img src="docs/images/review-result.png" width="330" alt="本轮复习结果">
 </p>
 
-左：补全单词题型（挖空部分用下划线标出）。右：本轮结果，可「再来一轮」重新洗牌。
+左：首轮结束后列出所有错词，说明连对 3 次的规则。右：本轮结果，显示首轮正确数与错词通过情况。
 
 ### 自定义词库
 
