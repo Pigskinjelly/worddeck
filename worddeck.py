@@ -3273,7 +3273,7 @@ class DictionaryWindow(tk.Toplevel):
         # 底部详情
         det = tk.Frame(self, bg=C_BG_ALT)
         det.pack(fill="x", side="bottom", padx=18, pady=(8, 12))
-        self.lbl_d_word = tk.Label(det, text="输入单词开始查询", bg=C_BG_ALT, fg=C_TEXT,
+        self.lbl_d_word = tk.Label(det, text="输入英文或中文开始查询", bg=C_BG_ALT, fg=C_TEXT,
                                    font=(FN_EN, 13, "bold"), anchor="w")
         self.lbl_d_word.pack(fill="x", padx=12, pady=(10, 0))
         self.lbl_d_ipa = tk.Label(det, text="", bg=C_BG_ALT, fg=C_ACCENT,
@@ -3296,8 +3296,8 @@ class DictionaryWindow(tk.Toplevel):
                                    wraplength=300)
         self.lbl_status.pack(side="left", padx=(10, 0))
 
-        tk.Label(self, text="支持导入 .txt / .csv / .json 词表 · Esc 关闭", bg=C_BG,
-                 fg=C_FAINT, font=(FN_CN, 7)).pack(side="bottom", pady=(0, 6))
+        tk.Label(self, text="中英文均可查询 · 支持导入 .txt / .csv / .json 词表 · Esc 关闭",
+                 bg=C_BG, fg=C_FAINT, font=(FN_CN, 7)).pack(side="bottom", pady=(0, 6))
 
         # 结果列表
         wrap = tk.Frame(self, bg=C_BG)
@@ -3442,9 +3442,10 @@ class DictionaryWindow(tk.Toplevel):
 
     def _run_search(self):
         keyword = self.ent_search.get().strip()
+        chinese = dic.has_chinese(keyword)
         results = dic.search(keyword, cat1=self.f_cat1, cat2=self.f_cat2,
                              lv=self.f_lv, limit=60)
-        self._render(results, empty_hint=not keyword)
+        self._render(results, empty_hint=not keyword, keyword=keyword)
         scope = []
         if self.f_cat1 != "all":
             scope.append(dic.CAT1_NAME.get(self.f_cat1, self.f_cat1))
@@ -3454,19 +3455,35 @@ class DictionaryWindow(tk.Toplevel):
             scope.append(dic.LEVEL_NAME.get(self.f_lv, str(self.f_lv)))
         tail = ("· " + " / ".join(scope)) if scope else ""
         if keyword:
-            self.lbl_count.config(text=f"匹配 {len(results)} 条 / 共 {dic.total()} 条 {tail}")
+            prefix = "中文匹配" if chinese else "匹配"
+            self.lbl_count.config(text=f"{prefix} {len(results)} 条 / 共 {dic.total()} 条 {tail}")
         else:
             self.lbl_count.config(text=f"共 {dic.total()} 条 {tail}")
 
-    def _render(self, results, empty_hint=False):
+    def _clear_detail(self):
+        """当前选中的词不在新结果里时，清空底部详情，避免显示上一个词。"""
+        self._selected = None
+        self.btn_add.set_enabled(False)
+        self.lbl_d_word.config(text="输入英文或中文开始查询")
+        self.lbl_d_ipa.config(text="")
+        self.lbl_d_cn.config(text="")
+        self.lbl_status.config(text="")
+
+    def _render(self, results, empty_hint=False, keyword=""):
         for child in self.inner.winfo_children():
             child.destroy()
         self._rows = []
         self.canvas.yview_moveto(0)
+        if self._selected and not any(e.get("w") == self._selected.get("w") for e in results):
+            self._clear_detail()
 
         if not results:
-            text = ("输入英文单词开始查询，例如 abandon" if empty_hint
-                    else "没有找到匹配的词条，换个词根或放宽筛选")
+            if empty_hint:
+                text = "输入英文或中文开始查询，例如 abandon / 放弃"
+            elif dic.has_chinese(keyword):
+                text = "没有找到包含该中文释义的词条，换个说法或放宽筛选"
+            else:
+                text = "没有找到匹配的词条，换个词根或放宽筛选"
             tk.Label(self.inner, text=text, bg=C_BG, fg=C_FAINT,
                      font=(FN_CN, 9)).pack(anchor="w", pady=14)
             return

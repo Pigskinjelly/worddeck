@@ -466,8 +466,80 @@ def _filters(cat1, cat2, lv):
     return sql, args
 
 
+CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+CN_SPLIT_RE = re.compile(r"[，,；;、/|\s]+")
+CN_POS_RE = re.compile(r"(^|[\s,，;；、/|])(?:[a-z]{1,6}\.(?:\s*&\s*)?\s*)+", re.I)
+CN_TAG_RE = re.compile(r"\[[^\]]{1,12}\]")
+CN_INFLECT_RE = re.compile(r"[（(][^）)]*(?:复数|过去式|过去分词|现在分词|比较级|最高级|第三人称)")
+
+
+def has_chinese(text):
+    """是否包含中文（用于决定走英文前缀检索还是中文释义检索）。"""
+    return bool(CJK_RE.search(text or ""))
+
+
+def _cn_terms(keyword):
+    text = re.sub(r"[\s\u3000]+", " ", (keyword or "").strip())
+    parts = [p.strip() for p in re.split(r"[\s,，;；、。]+", text) if p.strip()]
+    return parts
+
+
+def _cn_senses(cn):
+    """把中文释义拆成义项，去掉词性（含中途切换的 v./n.）与 [经] 这类标记。"""
+    text = CN_TAG_RE.sub(" ", cn or "")
+    # 词性标记既可能出现在开头，也可能夹在多个义项之间（"n. 书, 籍 v. 登记, 预订"）
+    text = CN_POS_RE.sub(r"\1 ", text)
+    out = []
+    for seg in CN_SPLIT_RE.split(text):
+        seg = seg.strip("（）()[]【】 ")
+        if seg:
+            out.append(seg)
+    return out
+
+
+def _cn_relevance(cn, terms):
+    """中文检索相关度：义项完全相等最优先，越靠前、越短越相关。"""
+    senses = _cn_senses(cn)
+    if not senses:
+        return 0.0
+    total = 0.0
+    for term in terms:
+        best = 0.0
+        for i, seg in enumerate(senses):
+            if seg == term:
+                score = 120 - i * 4
+            elif seg.startswith(term):
+                # "(计算机)BASIC语言" 这类括号里的领域标签不是词义，直接跳过
+                if len(seg) > len(term) and seg[len(term)] in ")）]】":
+                    continue
+                score = 100 - i * 4 - min(8, max(0, len(seg) - len(term)) // 2)
+            elif term in seg:
+                ratio = len(term) / max(1, len(seg))     # 关键词占义项比例越高越相关
+                score = 80 - i * 4 + 20 * ratio
+            else:
+                continue
+            if score > best:
+                best = score
+        total += max(0.0, best)
+    return total / max(1, len(terms))
+
+
+def _cn_freq_bonus(frq):
+    if not frq or frq <= 0:
+        return 0
+    if frq <= 2000:
+        return 45
+    if frq <= 5000:
+        return 36
+    if frq <= 15000:
+        return 24
+    if frq <= 50000:
+        return 12
+    return 4
+
+
 def search(keyword, cat1=None, cat2=None, lv=None, limit=60):
-    """前缀优先、包含其次；空关键词时按词频列出当前筛选下的常见词。"""
+    """英文按前缀 / 包含检索；中文按释义反查（义项匹配 + 词频综合排序）。"""
     conn = _connect()
     try:
         where, args = _filters(cat1, cat2, lv)
@@ -477,6 +549,34 @@ def search(keyword, cat1=None, cat2=None, lv=None, limit=60):
             cur = conn.execute(f"SELECT {_COLS} FROM words WHERE 1=1{where} {order} LIMIT ?",
                                (*args, limit))
             return _rows(cur)
+
+        if has_chinese(kw):
+            terms = _cn_terms(kw)
+            if not terms:
+                return []
+            cond = "".join(" AND cn LIKE ?" for _ in terms)
+            cond_args = [f"%{t}%" for t in terms]
+            # 先按常用度取一批候选，再在 Python 里按“义项位置”精确排序
+            cap = max(limit * 8, 400)
+            cur = conn.execute(
+                f"SELECT {_COLS} FROM words WHERE 1=1{cond}{where} "
+                "ORDER BY CASE WHEN frq > 0 THEN 0 ELSE 1 END, frq, length(cn) LIMIT ?",
+                (*cond_args, *args, cap))
+            rows = _rows(cur)
+            scored = []
+            for row in rows:
+                rel = _cn_relevance(row.get("cn", ""), terms)
+                if rel <= 0:
+                    continue
+                frq = int(row.get("frq", 0) or 0)
+                score = rel + _cn_freq_bonus(frq)
+                if CN_INFLECT_RE.search(row.get("cn", "") or ""):
+                    score -= 18       # 复数 / 过去式等变形词条排在原形之后
+                scored.append((score, frq if frq > 0 else 10 ** 9,
+                               len(row.get("cn", "") or ""), row))
+            scored.sort(key=lambda x: (-x[0], x[1], x[2], len(x[3].get("w", ""))))
+            return [item[3] for item in scored[:limit]]
+
         cur = conn.execute(
             f"SELECT {_COLS} FROM words WHERE w LIKE ?{where} {order} LIMIT ?",
             (kw + "%", *args, limit))
